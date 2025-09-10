@@ -18,23 +18,90 @@ This guide provides instructions to deploy a sample retail app on the cloud usin
 
 ✅ Clone the app code
 
-### Step 1: Get Your Tools Ready
+## Step 1: Get Your Tools Ready
 
 - Download and install AWS CLI, Terraform, and kubectl on your computer.
 
 - Create an account on GitHub.
+- ![alt text](image.png)
 
-### Step 2: Set Up AWS Credentials
+## Step 2: Set Up AWS Credentials
 
-- Log in to AWS Console and create a new IAM User for Terraform (with "AdministratorAccess").
+- Log in to AWS Console and create a new IAM User for Terraform (with "AdministratorAccess" "S3 user/role has full read/write access to s3 backend bucket.").
+- ![alt text](image-1.png)
 
 - On your computer, open Terminal/Command Prompt and run:
-- `bash
-  aws configure
-`
-- Enter your new IAM Access Key and Secret Key, and choose your AWS region (e.g., us-east-1).
 
-### Step 3: Write Terraform Code (IaC)
+- ```bash
+  aws configure
+  ```
+
+- Enter your new IAM Access Key and Secret Key, and choose your AWS region (e.g., us-east-1).
+- Default Output format (JSON)
+- ![alt text](image-2.png)
+
+## Step 3: Write Terraform Code (IaC)
+
+### Create Terraform state bucket and dynamodb state lock table for remote state storage
+
+- Create a folder `bootstrap-backend` outside the main project
+  folder.
+- Inside that "bootstrap-backend" folder create a main.tf file with the following content:
+- ```bash
+
+    terraform {
+      required_providers {
+        aws = {
+          source  = "hashicorp/aws"
+          version = "5.58.0"
+        }
+      }
+    }
+
+    provider "aws" {
+      region = "us-east-1"
+    }
+
+    # A new S3 bucket resource without the 'versioning' argument
+    resource "aws_s3_bucket" "tf_state" {
+      bucket = "tf-state-abdulazeez"
+    }
+
+    # The new resource for S3 bucket versioning
+    resource "aws_s3_bucket_versioning" "tf_state" {
+      bucket = aws_s3_bucket.tf_state.id
+      versioning_configuration {
+        status = "Enabled"
+      }
+    }
+
+    resource "aws_dynamodb_table" "tf_lock" {
+      name           = "your-tf-state-lock-table"
+      billing_mode   = "PAY_PER_REQUEST"
+      hash_key       = "LockID"
+
+      attribute {
+        name = "LockID"
+        type = "S"
+      }
+    }
+
+  ```
+
+  - Open Your Terminal CD into bootstrap-backend/ directory
+  - Once inside the folder, type the following command:
+
+  ```bash
+      Terraform init
+      Terraform plan
+      Terraform apply
+  ```
+
+  ![alt text](image-4.png)
+
+  - Take note of the names of the s3 bucket and the dynamodb table and update the provider.tf file in the main project folder (terraform/ directory) to bind the remote backend to our terraform project.
+
+## Provision Infra with terraform
 
 - In your project folder, create a terraform/ directory. Add these files:
 
@@ -43,43 +110,140 @@ This guide provides instructions to deploy a sample retail app on the cloud usin
 - main.tf: Defines your VPC, subnets, and EKS cluster.
 
 - variables.tf: For customizing input variables.
-- Example:
+- Example main.tf:
 
   ```bash
-            provider "aws" {
-            region = "us-east-1"
-            }
-            module "vpc" {
-            source = "terraform-aws-modules/vpc/aws"
-            name = "bedrock-vpc"
-            cidr = "10.0.0.0/16" # ...
-            }
 
-            module "eks" {
-            source          = "terraform-aws-modules/eks/aws"
-            cluster_name    = "bedrock-eks"
-            # ...
+        module "vpc" {
+        source  = "terraform-aws-modules/vpc/aws"
+        version = "5.5.0"
+        name    = "bedrock-vpc"
+        cidr    = var.vpc_cidr
+
+        azs             = ["${var.region}a", "${var.region}b", "${var.region}c"]
+        public_subnets  = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+        private_subnets = ["10.0.11.0/24", "10.0.12.0/24", "10.0.13.0/24"]
+
+        enable_nat_gateway = true
+        single_nat_gateway = true
+
+        tags = {
+            Terraform = "true"
+            Environment = "dev"
+        }
+        }
+
+
+        module "eks" {
+        source  = "terraform-aws-modules/eks/aws"
+        version = "20.31.0"
+        cluster_name    = var.eks_cluster_name
+        cluster_version = "1.29" # Specify preferred version
+
+        cluster_endpoint_public_access = true
+        enable_cluster_creator_admin_permissions = true
+
+        vpc_id     = module.vpc.vpc_id
+        subnet_ids = module.vpc.private_subnets
+
+        eks_managed_node_groups = {
+            default = {
+            instance_types = ["t3.medium"]
+            min_size       = 1
+            max_size       = 3
+            desired_size   = 2
             }
+        }
+
+        tags = {
+            Environment = "dev"
+            Terraform   = "true"
+        }
+        }
+
+        # RDS for MySQL example
+        resource "aws_db_subnet_group" "main" {
+        name       = "bedrock-rds-subnet-group"
+        subnet_ids = module.vpc.private_subnets
+        }
+
+        resource "aws_db_instance" "mysql" {
+        allocated_storage    = 20
+        engine               = "mysql"
+        engine_version       = "8.0"
+        instance_class       = "db.t3.micro"
+        db_name              = "bedrockcatalog"
+        username             = var.db_username
+        password             = var.db_password
+        db_subnet_group_name = aws_db_subnet_group.main.name
+        vpc_security_group_ids = [module.vpc.default_security_group_id]
+        skip_final_snapshot  = true
+        }
+
+        # DynamoDB table for carts
+        resource "aws_dynamodb_table" "carts" {
+        name         = "bedrock-carts"
+        billing_mode = "PAY_PER_REQUEST"
+        hash_key     = "cart_id"
+
+        attribute {
+            name = "cart_id"
+            type = "S"
+        }
+
+        tags = {
+            Name        = "bedrock-carts"
+            Environment = "dev"
+        }
+        }
+  ```
+
+  - Sample provider.tf file:
+
+  ```bash
+      terraform {
+        required_version = ">= 1.3"
+        required_providers {
+          aws = {
+            source  = "hashicorp/aws"
+            version = ">= 5.0"
+          }
+        }
+        backend "s3" {
+          bucket         = "tf-state-abdulazeez"
+          key            = "project-bedrock/terraform.tfstate"
+          region         = "us-east-1"
+          dynamodb_table = "your-tf-state-lock-table"
+          encrypt        = true
+        }
+      }
+
+      provider "aws" {
+        region = var.region
+      }
 
   ```
 
 - Edit variables (change region, etc.) as needed.
 
-### Step 4: Run Terraform to Create AWS Infrastructure
+## Step 4: Run Terraform to Create AWS Infrastructure
 
 - Open your terminal in the terraform/ folder, then run:
 
-```bash
-terraform init
-terraform plan
-terraform apply
-```
+  ```bash
+  terraform init
+  terraform plan
+  terraform apply
+  ```
+
+- ![alt text](image-3.png)
+- ![alt text](image-5.png)
 
 - Terraform will show you what it’s planning to build. Confirm (type yes) to create everything.
 
 - After several minutes, Terraform finishes and shows your new EKS cluster details.
 
-### Step 5: Deploy the Retail Store App
+## Step 5: Deploy the Retail Store App
 
 - Configure your local Kubernetes access:
 
@@ -300,3 +464,11 @@ Managed cloud-native databases (RDS, DynamoDB) for reliability and scaling,
 Production-grade external load balancer for public access,
 
 Domain name and HTTPS for secure user experience.
+
+```
+
+```
+
+```
+
+```
