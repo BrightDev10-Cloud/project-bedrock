@@ -54,7 +54,7 @@ Also due to some system limitations on my loacl machine, i decided to run all th
     ```bash
     mkdir ~/project-bedrock
     cd ~/project-bedrock
-    mkdir bedrock-backend bedrock-infra 
+    mkdir bedrock-backend-bootstrap bedrock-infra 
     ```
 ## Step 3: Set Up Terraform State Backend
 
@@ -79,7 +79,7 @@ Also due to some system limitations on my loacl machine, i decided to run all th
             
             # A new S3 bucket resource without the 'versioning' argument
             resource "aws_s3_bucket" "tf_state" {
-              bucket = "tf-state-abdulazeez" 
+              bucket = "tf-state-bedrock" 
             }
             
             # The new resource for S3 bucket versioning
@@ -93,7 +93,7 @@ Also due to some system limitations on my loacl machine, i decided to run all th
           
         
         resource "aws_dynamodb_table" "tf_lock" {
-          name           = "bedrock-tf-state-lock"
+          name           = "bedrock-tfstate-lock"
           billing_mode   = "PAY_PER_REQUEST"
           hash_key       = "LockID"
         
@@ -122,7 +122,7 @@ Also due to some system limitations on my loacl machine, i decided to run all th
   - ```
       terraform {
         backend "s3" {
-          bucket         = "bedrock-tfstate-abdul"
+          bucket         = "bedrock-tf-state-abdul"
           key            = "bedrock/terraform.tfstate"
           region         = "us-east-1"
           dynamodb_table = "bedrock-tfstate-lock"
@@ -137,22 +137,37 @@ Also due to some system limitations on my loacl machine, i decided to run all th
 - - Variables.tf
     
   - ```
-          variable "region" {
-            default = "us-east-1"
-          }
-          
-          variable "eks_cluster_name" {
-            default = "bedrock-eks"
-          }
-          
-          variable "admin_instance_profile" {
-            default = "bedrock-eks-admin-instance-profile"
-          }
-          
-          variable "dev_user_name" {
-            default = "innovatemart-dev"
-          }
-
+      variable "region" {
+        default = "us-east-1"
+      }
+      
+      variable "vpc_cidr" {
+        default = "10.0.0.0/16"
+      }
+      
+      variable "eks_cluster_name" {
+        default = "bedrock-eks"
+      }
+      
+      variable "db_username" {
+        description = "Username for the RDS DB"
+        default     = "adminuser"
+      }
+      
+      variable "db_password" {
+        description = "Password for the RDS DB"
+        sensitive   = true
+      }
+      
+      variable "admin_instance_profile" {
+        description = "Name of the IAM instance profile for EKS admin instance"
+        default     = "bedrock-eks-admin-instance-profile"
+      }
+      
+      variable "dev_user_name" {
+        description = "Name of the developer IAM user"
+        default     = "innovatemart-dev"
+      }
     
     ```
 - - main.tf
